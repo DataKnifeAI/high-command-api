@@ -5,6 +5,7 @@ import logging
 import threading
 import time
 from typing import Any, Optional
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
@@ -45,6 +46,31 @@ class CommandResponse(BaseModel):
 def reset_rate_limiter() -> None:
     with _rate_lock:
         _rate_hits.clear()
+
+
+def _allowed_origins() -> set[str]:
+    raw = getattr(Config, "COMMAND_ALLOWED_ORIGINS", "") or ""
+    return {part.strip() for part in raw.split(",") if part.strip()}
+
+
+def _request_origin(request: Request) -> str:
+    origin = (request.headers.get("origin") or "").strip()
+    if origin:
+        return origin
+    referer = (request.headers.get("referer") or "").strip()
+    if not referer:
+        return ""
+    parsed = urlparse(referer)
+    if parsed.scheme and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}"
+    return ""
+
+
+def _enforce_origin(request: Request) -> None:
+    allowed = _allowed_origins()
+    origin = _request_origin(request)
+    if origin not in allowed:
+        raise HTTPException(status_code=403, detail="Origin not allowed for /api/command")
 
 
 def _llm_api_key() -> str:
@@ -91,6 +117,7 @@ async def execute_command(body: CommandRequest, request: Request) -> CommandResp
             status_code=503,
             detail="LLM API key not configured. Set OPENROUTER_API_KEY in environment.",
         )
+    _enforce_origin(request)
     _enforce_rate_limit(_client_ip(request))
 
     messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_PROMPT}]

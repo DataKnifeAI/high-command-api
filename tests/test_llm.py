@@ -17,6 +17,10 @@ def client():
     return TestClient(app)
 
 
+def _command_headers():
+    return {"Origin": "http://localhost:3000"}
+
+
 def _json_response(payload, status=200):
     response = MagicMock()
     response.status_code = status
@@ -32,7 +36,7 @@ def _json_response(payload, status=200):
 
 def test_command_without_key_returns_503(client):
     with patch("src.llm.Config.OPENROUTER_API_KEY", ""):
-        response = client.post("/api/command", json={"prompt": "war status"})
+        response = client.post("/api/command", headers=_command_headers(), json={"prompt": "war status"})
     assert response.status_code == 503
     assert "OPENROUTER_API_KEY" in response.json()["detail"]
 
@@ -59,7 +63,7 @@ def test_command_returns_model_text_without_tools(client):
         patch("src.llm.Config.MCP_BASE_URL", "http://mcp.test"),
         patch("src.llm.httpx.AsyncClient", return_value=mock_client),
     ):
-        response = client.post("/api/command", json={"prompt": "just salute"})
+        response = client.post("/api/command", headers=_command_headers(), json={"prompt": "just salute"})
 
     assert response.status_code == 200
     body = response.json()
@@ -135,7 +139,7 @@ def test_command_runs_mcp_tool_then_synthesizes(client):
         patch("src.llm.Config.MCP_BASE_URL", "http://mcp.test"),
         patch("src.llm.httpx.AsyncClient", return_value=mock_client),
     ):
-        response = client.post("/api/command", json={"prompt": "where is the DSS"})
+        response = client.post("/api/command", headers=_command_headers(), json={"prompt": "where is the DSS"})
 
     assert response.status_code == 200
     assert response.json()["response"] == "The DSS is over Gaellivare."
@@ -148,6 +152,16 @@ def test_command_runs_mcp_tool_then_synthesizes(client):
     tool_payload = mock_client.post.call_args_list[2].kwargs["json"]
     assert tool_payload["method"] == "tools/call"
     assert tool_payload["params"]["name"] == "get_war_summary"
+
+
+def test_command_rejects_unknown_origin(client):
+    with patch("src.llm.Config.OPENROUTER_API_KEY", "sk-test"):
+        response = client.post(
+            "/api/command",
+            headers={"Origin": "https://evil.example"},
+            json={"prompt": "war status"},
+        )
+    assert response.status_code == 403
 
 
 def test_config_reports_llm_enabled(client):
@@ -182,6 +196,7 @@ def test_command_strips_system_role_from_client_history(client):
     ):
         response = client.post(
             "/api/command",
+            headers=_command_headers(),
             json={
                 "prompt": "status",
                 "history": [
@@ -221,8 +236,8 @@ def test_command_rate_limits_repeat_callers(client):
         patch("src.llm.Config.COMMAND_RATE_LIMIT", 1),
         patch("src.llm.httpx.AsyncClient", side_effect=lambda *a, **k: _client()),
     ):
-        first = client.post("/api/command", json={"prompt": "one"})
-        second = client.post("/api/command", json={"prompt": "two"})
+        first = client.post("/api/command", headers=_command_headers(), json={"prompt": "one"})
+        second = client.post("/api/command", headers=_command_headers(), json={"prompt": "two"})
 
     assert first.status_code == 200
     assert second.status_code == 429

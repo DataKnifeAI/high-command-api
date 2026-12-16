@@ -35,6 +35,11 @@ class Config:
     HIGH_COMMAND_MODEL = os.getenv("HIGH_COMMAND_MODEL", "deepseek/deepseek-v4.1-flash-1214")
     MCP_BASE_URL = os.getenv("MCP_BASE_URL", "http://localhost:8000")
     COMMAND_RATE_LIMIT = int(os.getenv("COMMAND_RATE_LIMIT", "30"))
+    COMMAND_ALLOWED_ORIGINS = os.getenv(
+        "COMMAND_ALLOWED_ORIGINS",
+        "https://hc.dataknife.net,https://hc.dataknife.ai,"
+        "http://localhost:3000,http://127.0.0.1:3000",
+    )
 
 
 class DevelopmentConfig(Config):
