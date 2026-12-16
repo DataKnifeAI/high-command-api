@@ -1,11 +1,13 @@
 import logging
 from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+
+from src.collector import DataCollector
 from src.config import Config
 from src.database import Database
 from src.scraper import HellDivers2Scraper
-from src.collector import DataCollector
 
 # Configure logging
 logging.basicConfig(
@@ -69,7 +71,9 @@ async def get_war_status():
     if data:
         db.save_war_status(data)
         return data
-    raise HTTPException(status_code=404, detail="No war status data available (upstream API may be unreachable)")
+    raise HTTPException(
+        status_code=404, detail="No war status data available (upstream API may be unreachable)"
+    )
 
 
 @app.post("/api/war/status/refresh", tags=["War"])
@@ -329,7 +333,9 @@ async def get_statistics():
     if data:
         db.save_statistics(data)
         return data
-    raise HTTPException(status_code=404, detail="No statistics available (upstream API may be unreachable)")
+    raise HTTPException(
+        status_code=404, detail="No statistics available (upstream API may be unreachable)"
+    )
 
 
 @app.get("/api/statistics/history", tags=["Statistics"])

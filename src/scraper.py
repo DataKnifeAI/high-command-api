@@ -1,8 +1,10 @@
-import requests
 import logging
-import time
 import threading
-from typing import Dict, List, Optional, Union
+import time
+from typing import Optional, Union
+
+import requests
+
 from src.config import Config
 
 logger = logging.getLogger(__name__)
@@ -60,7 +62,7 @@ class HellDivers2Scraper:
 
     def _fetch_with_backoff(
         self, url: str, max_retries: int = 5
-    ) -> Optional[Union[Dict, List[Dict]]]:
+    ) -> Optional[Union[dict, list[dict]]]:
         """Fetch URL with exponential backoff on 429 errors
 
         Rate limiting is applied once before the first request.
@@ -98,7 +100,7 @@ class HellDivers2Scraper:
                 return None
         return None
 
-    def get_war_status(self) -> Optional[Dict]:
+    def get_war_status(self) -> Optional[dict]:
         """Fetch current war status"""
         result = self._fetch_with_backoff(f"{self.base_url}/war")
         if result is None:
@@ -108,7 +110,7 @@ class HellDivers2Scraper:
         logger.warning(f"Expected dict from war status endpoint, got {type(result).__name__}")
         return None
 
-    def get_campaign_info(self) -> Optional[List[Dict]]:
+    def get_campaign_info(self) -> Optional[list[dict]]:
         """Fetch active campaigns information"""
         result = self._fetch_with_backoff(f"{self.base_url}/campaigns")
         if result is None:
@@ -118,7 +120,7 @@ class HellDivers2Scraper:
             return None
         return result
 
-    def get_assignments(self) -> Optional[List[Dict]]:
+    def get_assignments(self) -> Optional[list[dict]]:
         """Fetch current assignments (Major Orders)"""
         result = self._fetch_with_backoff(f"{self.base_url}/assignments")
         if result is None:
@@ -128,7 +130,7 @@ class HellDivers2Scraper:
             return None
         return result
 
-    def get_dispatches(self) -> Optional[List[Dict]]:
+    def get_dispatches(self) -> Optional[list[dict]]:
         """Fetch news dispatches and announcements"""
         result = self._fetch_with_backoff(f"{self.base_url}/dispatches")
         if result is None:
@@ -138,7 +140,7 @@ class HellDivers2Scraper:
             return None
         return result
 
-    def get_planets(self) -> Optional[List[Dict]]:
+    def get_planets(self) -> Optional[list[dict]]:
         """Fetch all planets information"""
         result = self._fetch_with_backoff(f"{self.base_url}/planets")
         if result is None:
@@ -148,7 +150,7 @@ class HellDivers2Scraper:
             return None
         return result
 
-    def get_planet_status(self, planet_index: int) -> Optional[Dict]:
+    def get_planet_status(self, planet_index: int) -> Optional[dict]:
         """Fetch status of a specific planet"""
         result = self._fetch_with_backoff(f"{self.base_url}/planets/{planet_index}")
         if result is None:
@@ -158,7 +160,7 @@ class HellDivers2Scraper:
         logger.warning(f"Expected dict from planet status endpoint, got {type(result).__name__}")
         return None
 
-    def get_statistics(self) -> Optional[Dict]:
+    def get_statistics(self) -> Optional[dict]:
         """Fetch global game statistics (part of war status)"""
         try:
             # Statistics are included in war status, return the statistics subset
@@ -170,7 +172,7 @@ class HellDivers2Scraper:
             logger.error(f"Failed to fetch statistics: {e}")
             return None
 
-    def get_planet_events(self) -> Optional[List[Dict]]:
+    def get_planet_events(self) -> Optional[list[dict]]:
         """Fetch planet events"""
         result = self._fetch_with_backoff(f"{self.base_url}/planet-events")
         if result is None:
@@ -182,7 +184,7 @@ class HellDivers2Scraper:
             return None
         return result
 
-    def get_factions(self) -> Optional[List[Dict]]:
+    def get_factions(self) -> Optional[list[dict]]:
         """Fetch all factions (from war data)"""
         try:
             war_data = self.get_war_status()
@@ -193,7 +195,7 @@ class HellDivers2Scraper:
             logger.error(f"Failed to fetch factions: {e}")
             return None
 
-    def get_biomes(self) -> Optional[List[Dict]]:
+    def get_biomes(self) -> Optional[list[dict]]:
         """Fetch all biomes from planets data"""
         try:
             planets = self.get_planets()

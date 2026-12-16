@@ -1,8 +1,10 @@
 import logging
 import threading
+
 from apscheduler.schedulers.background import BackgroundScheduler
-from src.scraper import HellDivers2Scraper
+
 from src.database import Database
+from src.scraper import HellDivers2Scraper
 
 logger = logging.getLogger(__name__)
 
@@ -148,4 +150,3 @@ class DataCollector:
             logger.error(f"Error collecting planet data: {e}")
 
         return None
-

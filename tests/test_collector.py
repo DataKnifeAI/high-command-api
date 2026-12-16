@@ -4,8 +4,10 @@ Unit tests for collector module.
 Tests data collection scheduling, error handling, and lifecycle.
 """
 
+from unittest.mock import MagicMock, patch
+
 import pytest
-from unittest.mock import patch, MagicMock
+
 from src.collector import DataCollector
 from src.database import Database
 from src.scraper import HellDivers2Scraper

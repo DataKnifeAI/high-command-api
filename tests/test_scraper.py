@@ -5,8 +5,10 @@ Tests HTTP client, rate limiting, error handling, and data fetching.
 """
 
 import time
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
+
 import requests
+
 from src.scraper import HellDivers2Scraper
 
 

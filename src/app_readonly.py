@@ -1,11 +1,13 @@
 import logging
 from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+
+from src.claude_proxy import router as claude_router
 from src.config import Config
 from src.database import Database
 from src.scraper import HellDivers2Scraper
-from src.claude_proxy import router as claude_router
 
 # Configure logging
 logging.basicConfig(

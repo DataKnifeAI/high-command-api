@@ -4,9 +4,11 @@ Unit tests for FastAPI application endpoints.
 Tests API routes, error handling, and cache fallback.
 """
 
+from unittest.mock import patch
+
 import pytest
 from fastapi.testclient import TestClient
-from unittest.mock import patch
+
 from src.app import app
 
 
