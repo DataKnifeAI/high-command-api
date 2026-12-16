@@ -1,0 +1,261 @@
+"""OpenRouter (OpenAI-compatible) command path for High Command chat."""
+
+import json
+import logging
+import threading
+import time
+from typing import Any, Optional
+
+import httpx
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from src.config import Config
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(tags=["LLM"])
+
+SYSTEM_PROMPT = """You are a Super Earth High Command tactical officer for Helldivers 2.
+Use community lingo: Bots = Automaton, Bugs = Terminid, Squid = Illuminate.
+Prefer analytics tools (get_war_summary, get_planet_analytics, get_war_analytics,
+get_mission_analytics) when they answer the question; otherwise use raw status tools.
+Format Markdown. Use pipe tables for tabular data.
+If the user asks not to use tools, answer without calling tools."""
+
+MAX_TOOL_ROUNDS = 4
+HISTORY_CAP = 10
+ALLOWED_HISTORY_ROLES = frozenset({"user", "assistant"})
+RATE_WINDOW_SECONDS = 60
+
+_rate_hits: dict[str, list[float]] = {}
+_rate_lock = threading.Lock()
+
+
+class CommandRequest(BaseModel):
+    prompt: str = Field(..., min_length=1, max_length=4000)
+    history: Optional[list[dict[str, Any]]] = None
+
+
+class CommandResponse(BaseModel):
+    response: str
+    model: str
+
+
+def reset_rate_limiter() -> None:
+    with _rate_lock:
+        _rate_hits.clear()
+
+
+def _llm_api_key() -> str:
+    return (Config.OPENROUTER_API_KEY or "").strip()
+
+
+def _client_ip(request: Request) -> str:
+    if request.client and request.client.host:
+        return request.client.host
+    return "unknown"
+
+
+def _enforce_rate_limit(ip: str) -> None:
+    limit = int(getattr(Config, "COMMAND_RATE_LIMIT", 30) or 30)
+    now = time.monotonic()
+    with _rate_lock:
+        recent = [t for t in _rate_hits.get(ip, []) if now - t < RATE_WINDOW_SECONDS]
+        if len(recent) >= limit:
+            raise HTTPException(status_code=429, detail="Rate limit exceeded for /api/command")
+        recent.append(now)
+        _rate_hits[ip] = recent
+
+
+def _sanitize_history(history: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    if not history:
+        return []
+    cleaned: list[dict[str, Any]] = []
+    for item in history[-HISTORY_CAP:]:
+        if not isinstance(item, dict):
+            continue
+        role = item.get("role")
+        content = item.get("content")
+        if role not in ALLOWED_HISTORY_ROLES or not isinstance(content, str):
+            continue
+        cleaned.append({"role": role, "content": content[:4000]})
+    return cleaned
+
+
+@router.post("/api/command", response_model=CommandResponse)
+async def execute_command(body: CommandRequest, request: Request) -> CommandResponse:
+    api_key = _llm_api_key()
+    if not api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="LLM API key not configured. Set OPENROUTER_API_KEY in environment.",
+        )
+    _enforce_rate_limit(_client_ip(request))
+
+    messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_PROMPT}]
+    messages.extend(_sanitize_history(body.history))
+    messages.append({"role": "user", "content": body.prompt})
+
+    try:
+        text = await _run_tool_loop(api_key, messages)
+    except httpx.HTTPError as exc:
+        logger.error("LLM upstream error: %s", exc)
+        raise HTTPException(status_code=502, detail="Upstream LLM error") from exc
+
+    return CommandResponse(response=text, model=Config.HIGH_COMMAND_MODEL)
+
+
+async def _run_tool_loop(api_key: str, messages: list[dict[str, Any]]) -> str:
+    tools = await _list_mcp_tools()
+    openai_tools = [_mcp_tool_to_openai(t) for t in tools]
+    last_text = ""
+    pending_tools = False
+
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        for _ in range(MAX_TOOL_ROUNDS):
+            data = await _chat_completions(client, api_key, messages, openai_tools)
+            choice = (data.get("choices") or [{}])[0]
+            message = choice.get("message") or {}
+            content = message.get("content")
+            if isinstance(content, str) and content:
+                last_text = content
+            tool_calls = message.get("tool_calls") or []
+            if not tool_calls:
+                pending_tools = False
+                break
+            pending_tools = True
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": content if isinstance(content, str) else "",
+                    "tool_calls": tool_calls,
+                }
+            )
+            for call in tool_calls:
+                call_id = call.get("id")
+                fn = call.get("function") or {}
+                name = fn.get("name") or ""
+                if not call_id or not name:
+                    continue
+                raw_args = fn.get("arguments") or "{}"
+                try:
+                    args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                except json.JSONDecodeError:
+                    args = {}
+                if not isinstance(args, dict):
+                    args = {}
+                result = await _call_mcp_tool(client, name, args)
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call_id,
+                        "content": result,
+                    }
+                )
+        else:
+            logger.warning("LLM tool loop hit %s rounds", MAX_TOOL_ROUNDS)
+
+        if pending_tools:
+            data = await _chat_completions(client, api_key, messages, tools=None)
+            choice = (data.get("choices") or [{}])[0]
+            content = (choice.get("message") or {}).get("content")
+            if isinstance(content, str) and content:
+                last_text = content
+
+    return last_text or "No response from High Command."
+
+
+async def _chat_completions(
+    client: httpx.AsyncClient,
+    api_key: str,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "model": Config.HIGH_COMMAND_MODEL,
+        "messages": messages,
+        "max_tokens": 2048,
+    }
+    if tools:
+        payload["tools"] = tools
+    base = Config.OPENAI_BASE_URL.rstrip("/")
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://hc.dataknife.net",
+        "X-Title": "High Command",
+    }
+    response = await client.post(f"{base}/chat/completions", json=payload, headers=headers)
+    if response.status_code >= 400:
+        logger.error("OpenRouter error %s: %s", response.status_code, response.text[:500])
+        raise HTTPException(
+            status_code=502,
+            detail=f"Upstream error: {response.status_code}",
+        )
+    return response.json()
+
+
+async def _list_mcp_tools() -> list[dict[str, Any]]:
+    url = f"{Config.MCP_BASE_URL.rstrip('/')}/messages"
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.post(
+                url,
+                json={"jsonrpc": "2.0", "id": "tools-list", "method": "tools/list"},
+            )
+            response.raise_for_status()
+            data = response.json()
+    except httpx.HTTPError as exc:
+        logger.error("MCP tools/list failed: %s", exc)
+        return []
+    result = data.get("result")
+    if not isinstance(result, dict):
+        return []
+    tools = result.get("tools")
+    return tools if isinstance(tools, list) else []
+
+
+async def _call_mcp_tool(
+    client: httpx.AsyncClient, name: str, arguments: dict[str, Any]
+) -> str:
+    url = f"{Config.MCP_BASE_URL.rstrip('/')}/messages"
+    try:
+        response = await client.post(
+            url,
+            json={
+                "jsonrpc": "2.0",
+                "id": f"call-{name}",
+                "method": "tools/call",
+                "params": {"name": name, "arguments": arguments or {}},
+            },
+        )
+        response.raise_for_status()
+        data = response.json()
+    except httpx.HTTPError as exc:
+        logger.error("MCP tools/call failed: %s", exc)
+        return f"MCP Error: {exc}"
+    if data.get("error"):
+        err = data["error"]
+        if isinstance(err, dict):
+            return f"MCP Error: {err.get('message', err)}"
+        return f"MCP Error: {err}"
+    result = data.get("result") or {}
+    if not isinstance(result, dict):
+        return json.dumps(result, default=str)
+    content = result.get("content") or []
+    if content and isinstance(content, list) and isinstance(content[0], dict) and content[0].get("text"):
+        return str(content[0]["text"])
+    return json.dumps(result, default=str)
+
+
+def _mcp_tool_to_openai(tool: dict[str, Any]) -> dict[str, Any]:
+    schema = tool.get("inputSchema") or tool.get("input_schema") or {"type": "object", "properties": {}}
+    return {
+        "type": "function",
+        "function": {
+            "name": tool.get("name") or "unknown",
+            "description": tool.get("description") or "",
+            "parameters": schema,
+        },
+    }
