@@ -6,6 +6,7 @@ Tests configuration loading, defaults, and environment variable handling.
 
 import os
 from unittest.mock import patch
+
 from src.config import Config, DevelopmentConfig, ProductionConfig, TestingConfig
 
 
@@ -31,6 +32,7 @@ class TestConfig:
         """Test database URL from environment"""
         # Reload config to pick up environment variable
         from importlib import reload
+
         from src import config
 
         reload(config)
@@ -40,6 +42,7 @@ class TestConfig:
     def test_config_log_level_env(self):
         """Test log level from environment"""
         from importlib import reload
+
         from src import config
 
         reload(config)
@@ -108,10 +111,10 @@ class TestConfigMapping:
 
     def test_config_mapping_values(self):
         """Test configuration mapping has correct values"""
-        from src.config import config
         from src.config import DevelopmentConfig as DevConfig
         from src.config import ProductionConfig as ProdConfig
         from src.config import TestingConfig as TestConfig
+        from src.config import config
 
         assert config["development"] == DevConfig
         assert config["production"] == ProdConfig

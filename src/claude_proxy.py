@@ -2,10 +2,13 @@
 Claude API proxy - forwards /claude/* to Anthropic API with API key from config.
 The key is read from CLAUDE_API_KEY env (typically from a k8s secret).
 """
+
 import logging
-from fastapi import APIRouter, Request, HTTPException
-from fastapi.responses import Response
+
 import httpx
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import Response
+
 from src.config import Config
 
 logger = logging.getLogger(__name__)
@@ -45,7 +48,8 @@ async def proxy_to_anthropic(request: Request, path: str):
             )
         # Forward only safe headers (exclude transfer-encoding, connection, etc.)
         forward_headers = {
-            k: v for k, v in response.headers.items()
+            k: v
+            for k, v in response.headers.items()
             if k.lower() not in ("transfer-encoding", "connection", "content-encoding")
         }
         return Response(
@@ -55,4 +59,4 @@ async def proxy_to_anthropic(request: Request, path: str):
         )
     except httpx.HTTPError as e:
         logger.error(f"Claude proxy error: {e}")
-        raise HTTPException(status_code=502, detail=f"Upstream error: {str(e)}")
+        raise HTTPException(status_code=502, detail=f"Upstream error: {e!s}")

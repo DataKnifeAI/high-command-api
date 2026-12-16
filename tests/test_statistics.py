@@ -4,9 +4,11 @@ Statistics tests for Hell Divers 2 API.
 Tests global statistics endpoints and manual refresh capabilities.
 """
 
+from unittest.mock import MagicMock, patch
+
 import requests
-from unittest.mock import patch, MagicMock
-from tests.conftest import API_BASE, print_header, print_info, print_success, pretty_print_json
+
+from tests.conftest import API_BASE, pretty_print_json, print_header, print_info, print_success
 
 
 @patch("requests.get")

@@ -1,9 +1,10 @@
 import json
 import logging
+from datetime import datetime, timezone
+from typing import Any, Optional
+
 import psycopg2
 from psycopg2 import pool
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,7 @@ class Database:
         """
         if database_url is None:
             import os
+
             database_url = os.getenv("DATABASE_URL", "")
 
         if not database_url:
@@ -57,6 +59,7 @@ class Database:
         """Get or create the connection pool (lazy init). Ensures schema exists on first use."""
         if self._pool is None:
             import os
+
             maxconn = DEFAULT_POOL_MAX_CONN
             if (env_max := os.getenv("POOL_MAX_CONN")) is not None:
                 try:
@@ -88,16 +91,16 @@ class Database:
     @staticmethod
     def _parse_expiration_time(expiration_time: str) -> Optional[datetime]:
         """Parse ISO 8601 expiration time string and return as UTC datetime.
-        
+
         Args:
             expiration_time: ISO 8601 formatted string (e.g., "2025-10-26T12:00:00Z")
-            
+
         Returns:
             Timezone-aware datetime in UTC, or None if parsing fails
         """
         try:
             # Parse ISO 8601 format, normalize 'Z' to UTC offset
-            dt = datetime.fromisoformat(expiration_time.replace('Z', '+00:00'))
+            dt = datetime.fromisoformat(expiration_time.replace("Z", "+00:00"))
             # Ensure result is timezone-aware (UTC)
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=timezone.utc)
@@ -249,17 +252,14 @@ class Database:
                 except Exception:
                     pass
 
-    def save_war_status(self, data: Dict) -> bool:
+    def save_war_status(self, data: dict) -> bool:
         """Save war status to database"""
         try:
             self._init_db()  # Ensure schema exists (idempotent)
             conn = self._get_connection()
             try:
                 cursor = conn.cursor()
-                cursor.execute(
-                    "INSERT INTO war_status (data) VALUES (%s)",
-                    (json.dumps(data),)
-                )
+                cursor.execute("INSERT INTO war_status (data) VALUES (%s)", (json.dumps(data),))
                 conn.commit()
                 return True
             finally:
@@ -268,16 +268,13 @@ class Database:
             logger.error(f"Failed to save war status: {e}")
             return False
 
-    def save_statistics(self, data: Dict) -> bool:
+    def save_statistics(self, data: dict) -> bool:
         """Save statistics to database"""
         try:
             conn = self._get_connection()
             try:
                 cursor = conn.cursor()
-                cursor.execute(
-                    "INSERT INTO statistics (data) VALUES (%s)",
-                    (json.dumps(data),)
-                )
+                cursor.execute("INSERT INTO statistics (data) VALUES (%s)", (json.dumps(data),))
                 conn.commit()
                 return True
             finally:
@@ -286,16 +283,16 @@ class Database:
             logger.error(f"Failed to save statistics: {e}")
             return False
 
-    def save_planet_status(self, planet_index: int, data: Dict) -> bool:
+    def save_planet_status(self, planet_index: int, data: dict) -> bool:
         """Save or update planet status"""
         try:
             conn = self._get_connection()
             try:
                 cursor = conn.cursor()
                 cursor.execute(
-                    """INSERT INTO planet_status (planet_index, data) 
+                    """INSERT INTO planet_status (planet_index, data)
                        VALUES (%s, %s)
-                       ON CONFLICT (planet_index) 
+                       ON CONFLICT (planet_index)
                        DO UPDATE SET data = EXCLUDED.data, timestamp = CURRENT_TIMESTAMP""",
                     (planet_index, json.dumps(data)),
                 )
@@ -307,7 +304,7 @@ class Database:
             logger.error(f"Failed to save planet status: {e}")
             return False
 
-    def save_campaign(self, campaign_id: int, planet_index: int, data: Dict) -> bool:
+    def save_campaign(self, campaign_id: int, planet_index: int, data: dict) -> bool:
         """Save campaign to database"""
         try:
             conn = self._get_connection()
@@ -327,12 +324,12 @@ class Database:
                     status = "active"
 
                 cursor.execute(
-                    """INSERT INTO campaigns (campaign_id, planet_index, status, data) 
+                    """INSERT INTO campaigns (campaign_id, planet_index, status, data)
                        VALUES (%s, %s, %s, %s)
-                       ON CONFLICT (campaign_id) 
-                       DO UPDATE SET planet_index = EXCLUDED.planet_index, 
-                                     status = EXCLUDED.status, 
-                                     data = EXCLUDED.data, 
+                       ON CONFLICT (campaign_id)
+                       DO UPDATE SET planet_index = EXCLUDED.planet_index,
+                                     status = EXCLUDED.status,
+                                     data = EXCLUDED.data,
                                      timestamp = CURRENT_TIMESTAMP""",
                     (campaign_id, planet_index, status, json.dumps(data)),
                 )
@@ -344,7 +341,7 @@ class Database:
             logger.error(f"Failed to save campaign: {e}")
             return False
 
-    def get_latest_war_status(self) -> Optional[Dict]:
+    def get_latest_war_status(self) -> Optional[dict]:
         """Get the latest war status"""
         try:
             conn = self._get_connection()
@@ -365,15 +362,13 @@ class Database:
             logger.error(f"Failed to get war status: {e}")
             return None
 
-    def get_latest_statistics(self) -> Optional[Dict]:
+    def get_latest_statistics(self) -> Optional[dict]:
         """Get the latest statistics"""
         try:
             conn = self._get_connection()
             try:
                 cursor = conn.cursor()
-                cursor.execute(
-                    "SELECT data FROM statistics ORDER BY timestamp DESC LIMIT 1"
-                )
+                cursor.execute("SELECT data FROM statistics ORDER BY timestamp DESC LIMIT 1")
                 result = cursor.fetchone()
                 if result:
                     data = result[0]
@@ -387,7 +382,7 @@ class Database:
             logger.error(f"Failed to get statistics: {e}")
             return None
 
-    def get_planet_status(self, planet_index: int) -> Optional[Dict]:
+    def get_planet_status(self, planet_index: int) -> Optional[dict]:
         """Get planet status by index"""
         try:
             conn = self._get_connection()
@@ -410,7 +405,7 @@ class Database:
             logger.error(f"Failed to get planet status: {e}")
             return None
 
-    def get_active_campaigns(self) -> List[Dict]:
+    def get_active_campaigns(self) -> list[dict]:
         """Get all active campaigns"""
         try:
             conn = self._get_connection()
@@ -428,7 +423,7 @@ class Database:
                         campaigns.append(data)
                     else:
                         campaigns.append(json.loads(data) if isinstance(data, str) else data)
-                
+
                 # Filter campaigns to include only those not yet expired
                 active_campaigns = []
                 now = datetime.now(timezone.utc)
@@ -440,7 +435,7 @@ class Database:
                             active_campaigns.append(campaign)
                     else:
                         active_campaigns.append(campaign)
-                
+
                 return active_campaigns
             finally:
                 conn.close()
@@ -448,7 +443,7 @@ class Database:
             logger.error(f"Failed to get active campaigns: {e}")
             return []
 
-    def get_assignment(self, limit: int = 10) -> List[Dict]:
+    def get_assignment(self, limit: int = 10) -> list[dict]:
         """Get assignments with optional limit"""
         try:
             conn = self._get_connection()
@@ -473,20 +468,20 @@ class Database:
             logger.error(f"Failed to get assignments: {e}")
             return []
 
-    def get_latest_assignments(self, limit: int = 10) -> List[Dict]:
+    def get_latest_assignments(self, limit: int = 10) -> list[dict]:
         """Get latest assignments (alias for get_assignment)"""
         return self.get_assignment(limit)
 
-    def save_assignment(self, assignment_id: int, data: Dict) -> bool:
+    def save_assignment(self, assignment_id: int, data: dict) -> bool:
         """Save assignment to database"""
         try:
             conn = self._get_connection()
             try:
                 cursor = conn.cursor()
                 cursor.execute(
-                    """INSERT INTO assignments (assignment_id, data) 
+                    """INSERT INTO assignments (assignment_id, data)
                        VALUES (%s, %s)
-                       ON CONFLICT (assignment_id) 
+                       ON CONFLICT (assignment_id)
                        DO UPDATE SET data = EXCLUDED.data, timestamp = CURRENT_TIMESTAMP""",
                     (assignment_id, json.dumps(data)),
                 )
@@ -498,16 +493,16 @@ class Database:
             logger.error(f"Failed to save assignment: {e}")
             return False
 
-    def save_dispatch(self, dispatch_id: int, data: Dict) -> bool:
+    def save_dispatch(self, dispatch_id: int, data: dict) -> bool:
         """Save dispatch to database"""
         try:
             conn = self._get_connection()
             try:
                 cursor = conn.cursor()
                 cursor.execute(
-                    """INSERT INTO dispatches (dispatch_id, data) 
+                    """INSERT INTO dispatches (dispatch_id, data)
                        VALUES (%s, %s)
-                       ON CONFLICT (dispatch_id) 
+                       ON CONFLICT (dispatch_id)
                        DO UPDATE SET data = EXCLUDED.data, timestamp = CURRENT_TIMESTAMP""",
                     (dispatch_id, json.dumps(data)),
                 )
@@ -519,15 +514,13 @@ class Database:
             logger.error(f"Failed to save dispatch: {e}")
             return False
 
-    def get_dispatches(self, limit: int = 10) -> List[Dict]:
+    def get_dispatches(self, limit: int = 10) -> list[dict]:
         """Get dispatches with optional limit, sorted by published date (newest first)"""
         try:
             conn = self._get_connection()
             try:
                 cursor = conn.cursor()
-                cursor.execute(
-                    "SELECT data FROM dispatches ORDER BY timestamp DESC"
-                )
+                cursor.execute("SELECT data FROM dispatches ORDER BY timestamp DESC")
                 results = cursor.fetchall()
                 # Parse and sort by published date from JSON data (newest first)
                 dispatches = []
@@ -537,10 +530,7 @@ class Database:
                         dispatches.append(data)
                     else:
                         dispatches.append(json.loads(data) if isinstance(data, str) else data)
-                dispatches.sort(
-                    key=lambda x: x.get("published", ""),
-                    reverse=True
-                )
+                dispatches.sort(key=lambda x: x.get("published", ""), reverse=True)
                 return dispatches[:limit]
             finally:
                 conn.close()
@@ -548,11 +538,11 @@ class Database:
             logger.error(f"Failed to get dispatches: {e}")
             return []
 
-    def get_latest_dispatches(self, limit: int = 10) -> List[Dict]:
+    def get_latest_dispatches(self, limit: int = 10) -> list[dict]:
         """Get latest dispatches (alias for get_dispatches)"""
         return self.get_dispatches(limit)
 
-    def save_assignments(self, data: List[Dict]) -> bool:
+    def save_assignments(self, data: list[dict]) -> bool:
         """Save assignments (Major Orders) to database"""
         try:
             conn = self._get_connection()
@@ -562,9 +552,9 @@ class Database:
                     assignment_id = assignment.get("id")
                     if assignment_id:
                         cursor.execute(
-                            """INSERT INTO assignments (assignment_id, data) 
+                            """INSERT INTO assignments (assignment_id, data)
                                VALUES (%s, %s)
-                               ON CONFLICT (assignment_id) 
+                               ON CONFLICT (assignment_id)
                                DO UPDATE SET data = EXCLUDED.data, timestamp = CURRENT_TIMESTAMP""",
                             (assignment_id, json.dumps(assignment)),
                         )
@@ -576,7 +566,7 @@ class Database:
             logger.error(f"Failed to save assignments: {e}")
             return False
 
-    def save_dispatches(self, data: List[Dict]) -> bool:
+    def save_dispatches(self, data: list[dict]) -> bool:
         """Save dispatches (news/announcements) to database"""
         try:
             conn = self._get_connection()
@@ -586,9 +576,9 @@ class Database:
                     dispatch_id = dispatch.get("id")
                     if dispatch_id:
                         cursor.execute(
-                            """INSERT INTO dispatches (dispatch_id, data) 
+                            """INSERT INTO dispatches (dispatch_id, data)
                                VALUES (%s, %s)
-                               ON CONFLICT (dispatch_id) 
+                               ON CONFLICT (dispatch_id)
                                DO UPDATE SET data = EXCLUDED.data, timestamp = CURRENT_TIMESTAMP""",
                             (dispatch_id, json.dumps(dispatch)),
                         )
@@ -600,19 +590,21 @@ class Database:
             logger.error(f"Failed to save dispatches: {e}")
             return False
 
-    def save_planet_event(self, event_id: int, planet_index: int, event_type: str, data: Dict) -> bool:
+    def save_planet_event(
+        self, event_id: int, planet_index: int, event_type: str, data: dict
+    ) -> bool:
         """Save planet event to database"""
         try:
             conn = self._get_connection()
             try:
                 cursor = conn.cursor()
                 cursor.execute(
-                    """INSERT INTO planet_events (event_id, planet_index, event_type, data) 
+                    """INSERT INTO planet_events (event_id, planet_index, event_type, data)
                        VALUES (%s, %s, %s, %s)
-                       ON CONFLICT (event_id) 
-                       DO UPDATE SET planet_index = EXCLUDED.planet_index, 
-                                     event_type = EXCLUDED.event_type, 
-                                     data = EXCLUDED.data, 
+                       ON CONFLICT (event_id)
+                       DO UPDATE SET planet_index = EXCLUDED.planet_index,
+                                     event_type = EXCLUDED.event_type,
+                                     data = EXCLUDED.data,
                                      timestamp = CURRENT_TIMESTAMP""",
                     (event_id, planet_index, event_type, json.dumps(data)),
                 )
@@ -624,7 +616,7 @@ class Database:
             logger.error(f"Failed to save planet event: {e}")
             return False
 
-    def save_planet_events(self, data: List[Dict]) -> bool:
+    def save_planet_events(self, data: list[dict]) -> bool:
         """Save planet events to database"""
         try:
             conn = self._get_connection()
@@ -633,16 +625,24 @@ class Database:
                 for event in data:
                     event_id = event.get("id")
                     # Support both snake_case and camelCase for planet_index, explicit None checks
-                    planet_index = event.get("planet_index") if "planet_index" in event else event.get("planetIndex")
-                    event_type = event.get("event_type") if "event_type" in event else event.get("eventType", "unknown")
+                    planet_index = (
+                        event.get("planet_index")
+                        if "planet_index" in event
+                        else event.get("planetIndex")
+                    )
+                    event_type = (
+                        event.get("event_type")
+                        if "event_type" in event
+                        else event.get("eventType", "unknown")
+                    )
                     if event_id and planet_index:
                         cursor.execute(
-                            """INSERT INTO planet_events (event_id, planet_index, event_type, data) 
+                            """INSERT INTO planet_events (event_id, planet_index, event_type, data)
                                VALUES (%s, %s, %s, %s)
-                               ON CONFLICT (event_id) 
-                               DO UPDATE SET planet_index = EXCLUDED.planet_index, 
-                                             event_type = EXCLUDED.event_type, 
-                                             data = EXCLUDED.data, 
+                               ON CONFLICT (event_id)
+                               DO UPDATE SET planet_index = EXCLUDED.planet_index,
+                                             event_type = EXCLUDED.event_type,
+                                             data = EXCLUDED.data,
                                              timestamp = CURRENT_TIMESTAMP""",
                             (event_id, planet_index, event_type, json.dumps(event)),
                         )
@@ -654,9 +654,7 @@ class Database:
             logger.error(f"Failed to save planet events: {e}")
             return False
 
-    def get_planet_events(
-        self, planet_index: Optional[int] = None, limit: int = 10
-    ) -> List[Dict]:
+    def get_planet_events(self, planet_index: Optional[int] = None, limit: int = 10) -> list[dict]:
         """Get planet events with optional filtering"""
         try:
             conn = self._get_connection()
@@ -687,11 +685,11 @@ class Database:
             logger.error(f"Failed to get planet events: {e}")
             return []
 
-    def get_latest_planet_events(self, limit: int = 10) -> List[Dict]:
+    def get_latest_planet_events(self, limit: int = 10) -> list[dict]:
         """Get latest planet events (alias for get_planet_events with no planet_index filter)"""
         return self.get_planet_events(limit=limit)
 
-    def get_planet_status_history(self, planet_index: int, limit: int = 10) -> List[Dict]:
+    def get_planet_status_history(self, planet_index: int, limit: int = 10) -> list[dict]:
         """Get status history for a planet"""
         try:
             conn = self._get_connection()
@@ -708,7 +706,12 @@ class Database:
                     if isinstance(data, dict):
                         history.append({"data": data, "timestamp": row[1]})
                     else:
-                        history.append({"data": json.loads(data) if isinstance(data, str) else data, "timestamp": row[1]})
+                        history.append(
+                            {
+                                "data": json.loads(data) if isinstance(data, str) else data,
+                                "timestamp": row[1],
+                            }
+                        )
                 return history
             finally:
                 conn.close()
@@ -716,7 +719,7 @@ class Database:
             logger.error(f"Failed to get planet status history: {e}")
             return []
 
-    def get_statistics_history(self, limit: int = 100) -> List[Dict]:
+    def get_statistics_history(self, limit: int = 100) -> list[dict]:
         """Get statistics history"""
         try:
             conn = self._get_connection()
@@ -733,7 +736,12 @@ class Database:
                     if isinstance(data, dict):
                         history.append({"data": data, "timestamp": row[1]})
                     else:
-                        history.append({"data": json.loads(data) if isinstance(data, str) else data, "timestamp": row[1]})
+                        history.append(
+                            {
+                                "data": json.loads(data) if isinstance(data, str) else data,
+                                "timestamp": row[1],
+                            }
+                        )
                 return history
             finally:
                 conn.close()
@@ -741,7 +749,7 @@ class Database:
             logger.error(f"Failed to get statistics history: {e}")
             return []
 
-    def get_latest_planets_snapshot(self) -> Optional[List[Dict]]:
+    def get_latest_planets_snapshot(self) -> Optional[list[dict]]:
         """Get most recent cached snapshot of all planets
 
         Used as fallback when live API is unavailable.
@@ -782,7 +790,7 @@ class Database:
             logger.error(f"Failed to get latest planets snapshot: {e}")
             return None
 
-    def get_latest_campaigns_snapshot(self) -> Optional[List[Dict]]:
+    def get_latest_campaigns_snapshot(self) -> Optional[list[dict]]:
         """Get most recent cached snapshot of all campaigns
 
         Used as fallback when live API is unavailable.
@@ -794,7 +802,7 @@ class Database:
                 cursor = conn.cursor()
                 # Get the most recent campaign data for each campaign_id
                 cursor.execute(
-                    """SELECT data FROM campaigns 
+                    """SELECT data FROM campaigns
                        WHERE (campaign_id, timestamp) IN (
                            SELECT campaign_id, MAX(timestamp) FROM campaigns GROUP BY campaign_id
                        )
@@ -815,7 +823,7 @@ class Database:
             logger.error(f"Failed to get latest campaigns snapshot: {e}")
             return None
 
-    def get_latest_factions_snapshot(self) -> Optional[List[Dict]]:
+    def get_latest_factions_snapshot(self) -> Optional[list[dict]]:
         """Get most recent cached snapshot of all factions
 
         Used as fallback when live API is unavailable.
@@ -843,7 +851,7 @@ class Database:
             logger.error(f"Failed to get latest factions snapshot: {e}")
             return None
 
-    def get_latest_biomes_snapshot(self) -> Optional[List[Dict]]:
+    def get_latest_biomes_snapshot(self) -> Optional[list[dict]]:
         """Get most recent cached snapshot of all biomes
 
         Used as fallback when live API is unavailable.
@@ -882,7 +890,7 @@ class Database:
                         planet_data = json.loads(planet_data)
                     elif not isinstance(planet_data, dict):
                         continue
-                    
+
                     # Type guard: check if biome is a dict before accessing .get()
                     if "biome" in planet_data and isinstance(planet_data["biome"], dict):
                         biome_name = planet_data["biome"].get("name")
@@ -903,9 +911,9 @@ class Database:
             try:
                 cursor = conn.cursor()
                 cursor.execute(
-                    """INSERT INTO system_status (key, value) 
+                    """INSERT INTO system_status (key, value)
                        VALUES (%s, %s)
-                       ON CONFLICT (key) 
+                       ON CONFLICT (key)
                        DO UPDATE SET value = EXCLUDED.value, timestamp = CURRENT_TIMESTAMP""",
                     (key, value),
                 )

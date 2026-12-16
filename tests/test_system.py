@@ -4,9 +4,11 @@ System and health check tests for Hell Divers 2 API.
 Tests API health, documentation endpoints, and system status.
 """
 
+from unittest.mock import MagicMock, patch
+
 import requests
-from unittest.mock import patch, MagicMock
-from tests.conftest import API_BASE, print_header, print_success, print_info, pretty_print_json
+
+from tests.conftest import API_BASE, pretty_print_json, print_header, print_info, print_success
 
 
 @patch("requests.get")

@@ -9,14 +9,15 @@ Runs as a standalone process, separate from the API service.
 import logging
 import signal
 import sys
-from src.database import Database
+
 from src.collector import DataCollector
 from src.config import Config
+from src.database import Database
 
 # Configure logging
 logging.basicConfig(
     level=getattr(logging, Config.LOG_LEVEL.upper(), logging.INFO),
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
 
@@ -35,9 +36,9 @@ def signal_handler(sig, frame):
 def main():
     """Main entry point for poller service"""
     global collector
-    
+
     logger.info("Starting High Command API Poller Service")
-    
+
     # Initialize database
     db_path = Config.DATABASE_URL.replace("sqlite:///", "")
     if db_path.startswith("/"):
@@ -45,23 +46,23 @@ def main():
     else:
         # Default to data directory in container
         db_path = f"/data/{db_path}"
-    
+
     db = Database(db_path)
     logger.info(f"Database initialized at: {db_path}")
-    
+
     # Initialize collector
     interval = Config.SCRAPE_INTERVAL
     collector = DataCollector(db, interval=interval)
-    
+
     # Register signal handlers
     signal.signal(signal.SIGINT, signal_handler)
     signal.signal(signal.SIGTERM, signal_handler)
-    
+
     # Start collector
     try:
         collector.start()
         logger.info(f"Poller service started with {interval}s interval")
-        
+
         # Keep running
         while collector.is_running:
             signal.pause()

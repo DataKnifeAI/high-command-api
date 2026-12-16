@@ -5,8 +5,10 @@ Contains common testing utilities, mock helpers, and configuration.
 """
 
 import json
-import pytest
 from unittest.mock import MagicMock, patch
+
+import pytest
+
 from src.database import Database
 
 # API Configuration
@@ -29,9 +31,9 @@ class Colors:
 
 def print_header(text):
     """Print a header with borders"""
-    print(f"\n{Colors.HEADER}{Colors.BOLD}{'='*60}")
+    print(f"\n{Colors.HEADER}{Colors.BOLD}{'=' * 60}")
     print(f"  {text}")
-    print(f"{'='*60}{Colors.END}\n")
+    print(f"{'=' * 60}{Colors.END}\n")
 
 
 def print_section(text):
@@ -51,7 +53,7 @@ def print_error(text):
 
 def print_info(text):
     """Print info message"""
-    print(f"{Colors.CYAN}ℹ {text}{Colors.END}")
+    print(f"{Colors.CYAN}i {text}{Colors.END}")
 
 
 def pretty_print_json(data, title=""):
@@ -68,7 +70,7 @@ def pretty_print_json(data, title=""):
 @pytest.fixture
 def mock_psycopg2():
     """Mock psycopg2 connection"""
-    with patch('src.database.psycopg2') as mock_pg:
+    with patch("src.database.psycopg2") as mock_pg:
         # Mock connection
         mock_conn = MagicMock()
         mock_cursor = MagicMock()
@@ -76,39 +78,42 @@ def mock_psycopg2():
         mock_conn.__enter__ = MagicMock(return_value=mock_conn)
         mock_conn.__exit__ = MagicMock(return_value=False)
         mock_conn.close.return_value = None
-        
+
         # Mock connect
         mock_pg.connect.return_value = mock_conn
-        
+
         # Mock OperationalError - use Exception as fallback
         try:
             import psycopg2.errors
+
             mock_pg.OperationalError = psycopg2.errors.OperationalError
         except (ImportError, AttributeError):
+
             class OperationalError(Exception):
                 pass
+
             mock_pg.OperationalError = OperationalError
-        
+
         # Default mock cursor behavior
         mock_cursor.fetchone.return_value = None
         mock_cursor.fetchall.return_value = []
         mock_cursor.execute.return_value = None
-        
+
         yield mock_pg, mock_conn, mock_cursor
 
 
 @pytest.fixture
 def temp_db(mock_psycopg2):
     """Create a Database instance with mocked PostgreSQL connection"""
-    mock_pg, mock_conn, mock_cursor = mock_psycopg2
-    
+    _mock_pg, mock_conn, _mock_cursor = mock_psycopg2
+
     # Create database instance
-    db = Database(database_url='postgresql://test:test@localhost:5432/test_db')
-    
+    db = Database(database_url="postgresql://test:test@localhost:5432/test_db")
+
     # Override _get_connection to return our mock
     db._get_connection = lambda: mock_conn
-    
+
     yield db
-    
+
     # Cleanup
     del db

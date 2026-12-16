@@ -11,14 +11,13 @@ Set MODE environment variable to:
 - "collector" or "COLLECTOR" - Run as data collector/poller
 """
 
+import logging
 import os
 import sys
-import logging
 
 # Configure logging
 logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
 
@@ -26,11 +25,12 @@ logger = logging.getLogger(__name__)
 def run_api():
     """Run the API server"""
     import uvicorn
+
     from src.app_readonly import app
-    
+
     port = int(os.getenv("PORT", "5000"))
     host = os.getenv("HOST", "0.0.0.0")
-    
+
     logger.info(f"Starting High Command API server on {host}:{port}")
     uvicorn.run(app, host=host, port=port)
 
@@ -43,9 +43,10 @@ def run_collector():
     """Run the data collector/poller"""
     import signal
     import time
-    from src.database import Database
+
     from src.collector import DataCollector
     from src.config import Config
+    from src.database import Database
 
     global _collector
 
@@ -96,7 +97,7 @@ def run_collector():
 def main():
     """Main entry point"""
     mode = os.getenv("MODE", "api").upper()
-    
+
     if mode in ("COLLECTOR", "POLLER"):
         run_collector()
     elif mode in ("API", "SERVER"):
