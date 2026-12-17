@@ -38,7 +38,9 @@ def test_command_without_key_returns_503(client):
     with patch("src.llm.Config.OPENROUTER_API_KEY", ""):
         response = client.post("/api/command", headers=_command_headers(), json={"prompt": "war status"})
     assert response.status_code == 503
-    assert "OPENROUTER_API_KEY" in response.json()["detail"]
+    detail = response.json()["detail"]
+    assert "OPENROUTER" not in detail
+    assert "sk-" not in detail.lower()
 
 
 def test_command_returns_model_text_without_tools(client):
@@ -72,6 +74,7 @@ def test_command_returns_model_text_without_tools(client):
     chat_call = mock_client.post.call_args_list[-1]
     sent = chat_call.kwargs["json"]
     assert sent["model"] == "deepseek/deepseek-v4.1-flash-1214"
+    assert sent["max_tokens"] <= 1024
     assert chat_call.kwargs["headers"]["Authorization"] == "Bearer sk-test"
 
 
@@ -215,6 +218,11 @@ def test_command_strips_system_role_from_client_history(client):
     assert "ignore previous instructions" not in json.dumps(sent)
 
 
+def test_claude_proxy_is_not_exposed(client):
+    response = client.post("/claude/messages", json={"model": "claude-haiku-4-5"})
+    assert response.status_code == 404
+
+
 def test_command_rate_limits_repeat_callers(client):
     chat = _json_response(
         {"choices": [{"message": {"role": "assistant", "content": "ok"}}]}
@@ -241,3 +249,135 @@ def test_command_rate_limits_repeat_callers(client):
 
     assert first.status_code == 200
     assert second.status_code == 429
+    assert second.headers.get("retry-after")
+
+
+def test_command_global_rate_limit_covers_ip_rotation(client):
+    chat = _json_response({"choices": [{"message": {"role": "assistant", "content": "ok"}}]})
+    tools = _json_response({"result": {"tools": []}})
+
+    def _client():
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(side_effect=[tools, chat])
+        mock_client.__aenter__.return_value = mock_client
+        mock_client.__aexit__.return_value = False
+        return mock_client
+
+    with (
+        patch("src.llm.Config.OPENROUTER_API_KEY", "sk-test"),
+        patch("src.llm.Config.HIGH_COMMAND_MODEL", "deepseek/deepseek-v4.1-flash-1214"),
+        patch("src.llm.Config.OPENAI_BASE_URL", "https://openrouter.ai/api/v1"),
+        patch("src.llm.Config.MCP_BASE_URL", "http://mcp.test"),
+        patch("src.llm.Config.COMMAND_RATE_LIMIT", 10),
+        patch("src.llm.Config.COMMAND_GLOBAL_RATE_LIMIT", 1),
+        patch("src.llm.Config.COMMAND_DAILY_BUDGET", 100),
+        patch("src.llm.httpx.AsyncClient", side_effect=lambda *a, **k: _client()),
+    ):
+        first = client.post(
+            "/api/command",
+            headers={**_command_headers(), "CF-Connecting-IP": "203.0.113.10"},
+            json={"prompt": "one"},
+        )
+        second = client.post(
+            "/api/command",
+            headers={**_command_headers(), "CF-Connecting-IP": "203.0.113.11"},
+            json={"prompt": "two"},
+        )
+
+    assert first.status_code == 200
+    assert second.status_code == 429
+
+
+def test_command_daily_budget_blocks_after_cap(client):
+    chat = _json_response({"choices": [{"message": {"role": "assistant", "content": "ok"}}]})
+    tools = _json_response({"result": {"tools": []}})
+
+    def _client():
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(side_effect=[tools, chat])
+        mock_client.__aenter__.return_value = mock_client
+        mock_client.__aexit__.return_value = False
+        return mock_client
+
+    with (
+        patch("src.llm.Config.OPENROUTER_API_KEY", "sk-test"),
+        patch("src.llm.Config.HIGH_COMMAND_MODEL", "deepseek/deepseek-v4.1-flash-1214"),
+        patch("src.llm.Config.OPENAI_BASE_URL", "https://openrouter.ai/api/v1"),
+        patch("src.llm.Config.MCP_BASE_URL", "http://mcp.test"),
+        patch("src.llm.Config.COMMAND_RATE_LIMIT", 10),
+        patch("src.llm.Config.COMMAND_GLOBAL_RATE_LIMIT", 10),
+        patch("src.llm.Config.COMMAND_DAILY_BUDGET", 1),
+        patch("src.llm.httpx.AsyncClient", side_effect=lambda *a, **k: _client()),
+    ):
+        first = client.post("/api/command", headers=_command_headers(), json={"prompt": "one"})
+        second = client.post("/api/command", headers=_command_headers(), json={"prompt": "two"})
+
+    assert first.status_code == 200
+    assert second.status_code == 429
+
+
+def test_command_ignores_spoofed_connecting_ip_header(client):
+    chat = _json_response({"choices": [{"message": {"role": "assistant", "content": "ok"}}]})
+    tools = _json_response({"result": {"tools": []}})
+
+    def _client():
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(side_effect=[tools, chat])
+        mock_client.__aenter__.return_value = mock_client
+        mock_client.__aexit__.return_value = False
+        return mock_client
+
+    with (
+        patch("src.llm.Config.OPENROUTER_API_KEY", "sk-test"),
+        patch("src.llm.Config.HIGH_COMMAND_MODEL", "deepseek/deepseek-v4.1-flash-1214"),
+        patch("src.llm.Config.OPENAI_BASE_URL", "https://openrouter.ai/api/v1"),
+        patch("src.llm.Config.MCP_BASE_URL", "http://mcp.test"),
+        patch("src.llm.Config.COMMAND_RATE_LIMIT", 1),
+        patch("src.llm.Config.COMMAND_GLOBAL_RATE_LIMIT", 10),
+        patch("src.llm.Config.COMMAND_DAILY_BUDGET", 100),
+        patch("src.llm.httpx.AsyncClient", side_effect=lambda *a, **k: _client()),
+    ):
+        first = client.post(
+            "/api/command",
+            headers={**_command_headers(), "CF-Connecting-IP": "198.51.100.9"},
+            json={"prompt": "one"},
+        )
+        second = client.post(
+            "/api/command",
+            headers={**_command_headers(), "CF-Connecting-IP": "198.51.100.10"},
+            json={"prompt": "two"},
+        )
+
+    assert first.status_code == 200
+    assert second.status_code == 429
+
+
+def test_openrouter_error_does_not_log_body(client, caplog):
+    err = _json_response({"error": {"message": "sk-or-secret-leak"}}, status=401)
+    tools = _json_response({"result": {"tools": []}})
+    mock_client = AsyncMock()
+    mock_client.post = AsyncMock(side_effect=[tools, err])
+    mock_client.__aenter__.return_value = mock_client
+    mock_client.__aexit__.return_value = False
+
+    with (
+        patch("src.llm.Config.OPENROUTER_API_KEY", "sk-test"),
+        patch("src.llm.Config.HIGH_COMMAND_MODEL", "deepseek/deepseek-v4.1-flash-1214"),
+        patch("src.llm.Config.OPENAI_BASE_URL", "https://openrouter.ai/api/v1"),
+        patch("src.llm.Config.MCP_BASE_URL", "http://mcp.test"),
+        patch("src.llm.httpx.AsyncClient", return_value=mock_client),
+        caplog.at_level("ERROR"),
+    ):
+        response = client.post("/api/command", headers=_command_headers(), json={"prompt": "hi"})
+
+    assert response.status_code == 502
+    assert "sk-or-secret-leak" not in caplog.text
+    assert "sk-test" not in caplog.text
+
+
+def test_public_config_does_not_advertise_claude(client):
+    response = client.get("/api/config")
+    assert response.status_code == 200
+    body = response.json()
+    assert "claudeEnabled" not in body
+    assert "llmEnabled" in body

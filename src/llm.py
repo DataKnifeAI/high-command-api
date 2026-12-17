@@ -28,8 +28,13 @@ MAX_TOOL_ROUNDS = 4
 HISTORY_CAP = 10
 ALLOWED_HISTORY_ROLES = frozenset({"user", "assistant"})
 RATE_WINDOW_SECONDS = 60
+DAY_SECONDS = 86400
+MAX_TRACKED_IPS = 4096
+MAX_COMPLETION_TOKENS = 1024
 
 _rate_hits: dict[str, list[float]] = {}
+_global_hits: list[float] = []
+_daily_hits: list[float] = []
 _rate_lock = threading.Lock()
 
 
@@ -46,6 +51,8 @@ class CommandResponse(BaseModel):
 def reset_rate_limiter() -> None:
     with _rate_lock:
         _rate_hits.clear()
+        _global_hits.clear()
+        _daily_hits.clear()
 
 
 def _allowed_origins() -> set[str]:
@@ -83,15 +90,57 @@ def _client_ip(request: Request) -> str:
     return "unknown"
 
 
+def _rate_exceeded(retry_after: str) -> HTTPException:
+    return HTTPException(
+        status_code=429,
+        detail="Rate limit exceeded for /api/command",
+        headers={"Retry-After": retry_after},
+    )
+
+
+def _prune_rate_hits(now: float, keep_ip: str) -> None:
+    stale = [
+        key
+        for key, hits in _rate_hits.items()
+        if key != keep_ip and (not hits or now - hits[-1] >= RATE_WINDOW_SECONDS)
+    ]
+    for key in stale:
+        _rate_hits.pop(key, None)
+    overflow = len(_rate_hits) - MAX_TRACKED_IPS
+    if overflow <= 0:
+        return
+    oldest = sorted(
+        _rate_hits.items(),
+        key=lambda item: item[1][-1] if item[1] else 0,
+    )
+    for key, _ in oldest[:overflow]:
+        if key != keep_ip:
+            _rate_hits.pop(key, None)
+
+
 def _enforce_rate_limit(ip: str) -> None:
-    limit = int(getattr(Config, "COMMAND_RATE_LIMIT", 30) or 30)
+    per_ip = int(getattr(Config, "COMMAND_RATE_LIMIT", 8) or 8)
+    global_limit = int(getattr(Config, "COMMAND_GLOBAL_RATE_LIMIT", 40) or 40)
+    daily = int(getattr(Config, "COMMAND_DAILY_BUDGET", 400) or 400)
     now = time.monotonic()
+    wall = time.time()
     with _rate_lock:
+        recent_daily = [t for t in _daily_hits if wall - t < DAY_SECONDS]
+        if len(recent_daily) >= daily:
+            raise _rate_exceeded("3600")
+        recent_global = [t for t in _global_hits if now - t < RATE_WINDOW_SECONDS]
+        if len(recent_global) >= global_limit:
+            raise _rate_exceeded("60")
         recent = [t for t in _rate_hits.get(ip, []) if now - t < RATE_WINDOW_SECONDS]
-        if len(recent) >= limit:
-            raise HTTPException(status_code=429, detail="Rate limit exceeded for /api/command")
+        if len(recent) >= per_ip:
+            raise _rate_exceeded("60")
         recent.append(now)
         _rate_hits[ip] = recent
+        recent_global.append(now)
+        _global_hits[:] = recent_global
+        recent_daily.append(wall)
+        _daily_hits[:] = recent_daily
+        _prune_rate_hits(now, ip)
 
 
 def _sanitize_history(history: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
@@ -113,10 +162,7 @@ def _sanitize_history(history: list[dict[str, Any]] | None) -> list[dict[str, An
 async def execute_command(body: CommandRequest, request: Request) -> CommandResponse:
     api_key = _llm_api_key()
     if not api_key:
-        raise HTTPException(
-            status_code=503,
-            detail="LLM API key not configured. Set OPENROUTER_API_KEY in environment.",
-        )
+        raise HTTPException(status_code=503, detail="Command path is not configured")
     _enforce_origin(request)
     _enforce_rate_limit(_client_ip(request))
 
@@ -202,7 +248,7 @@ async def _chat_completions(
     payload: dict[str, Any] = {
         "model": Config.HIGH_COMMAND_MODEL,
         "messages": messages,
-        "max_tokens": 2048,
+        "max_tokens": MAX_COMPLETION_TOKENS,
     }
     if tools:
         payload["tools"] = tools
@@ -215,7 +261,7 @@ async def _chat_completions(
     }
     response = await client.post(f"{base}/chat/completions", json=payload, headers=headers)
     if response.status_code >= 400:
-        logger.error("OpenRouter error %s: %s", response.status_code, response.text[:500])
+        logger.error("OpenRouter error %s", response.status_code)
         raise HTTPException(
             status_code=502,
             detail=f"Upstream error: {response.status_code}",
