@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from src.claude_proxy import router as claude_router
 from src.config import Config
 from src.database import Database
+from src.llm import router as llm_router
 from src.scraper import HellDivers2Scraper
 
 # Configure logging
@@ -45,6 +46,8 @@ app = FastAPI(
 
 # Claude proxy (when CLAUDE_API_KEY is set)
 app.include_router(claude_router)
+# OpenRouter command path (when OPENROUTER_API_KEY is set)
+app.include_router(llm_router)
 
 # Add CORS middleware
 app.add_middleware(
@@ -391,9 +394,12 @@ async def get_biomes():
 
 @app.get("/api/config", tags=["Config"])
 async def get_config():
-    """Public config for UI (e.g. whether Claude is available via backend)."""
+    """Public config for UI (whether backend inference is available)."""
+    llm_enabled = bool((Config.OPENROUTER_API_KEY or "").strip())
     return {
         "claudeEnabled": bool(Config.CLAUDE_API_KEY),
+        "llmEnabled": llm_enabled,
+        "model": Config.HIGH_COMMAND_MODEL if llm_enabled else None,
     }
 
 

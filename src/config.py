@@ -26,8 +26,20 @@ class Config:
     # Logging
     LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 
-    # Claude API (optional - for UI Claude integration via backend proxy)
+    # Claude API (optional - legacy UI Anthropic proxy)
     CLAUDE_API_KEY = os.getenv("CLAUDE_API_KEY", "")
+
+    # OpenRouter / OpenAI-compatible inference (preferred)
+    OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
+    OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://openrouter.ai/api/v1")
+    HIGH_COMMAND_MODEL = os.getenv("HIGH_COMMAND_MODEL", "deepseek/deepseek-v4.1-flash-1214")
+    MCP_BASE_URL = os.getenv("MCP_BASE_URL", "http://localhost:8000")
+    COMMAND_RATE_LIMIT = int(os.getenv("COMMAND_RATE_LIMIT", "30"))
+    COMMAND_ALLOWED_ORIGINS = os.getenv(
+        "COMMAND_ALLOWED_ORIGINS",
+        "https://hc.dataknife.net,https://hc.dataknife.ai,"
+        "http://localhost:3000,http://127.0.0.1:3000",
+    )
 
 
 class DevelopmentConfig(Config):
