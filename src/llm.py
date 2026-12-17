@@ -84,16 +84,7 @@ def _llm_api_key() -> str:
     return (Config.OPENROUTER_API_KEY or "").strip()
 
 
-def _looks_like_ip(value: str) -> bool:
-    if not value or " " in value or "," in value or "/" in value:
-        return False
-    return 3 <= len(value) <= 64
-
-
 def _client_ip(request: Request) -> str:
-    cf = (request.headers.get("cf-connecting-ip") or "").strip()
-    if _looks_like_ip(cf):
-        return cf[:64]
     if request.client and request.client.host:
         return request.client.host
     return "unknown"

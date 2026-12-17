@@ -316,7 +316,7 @@ def test_command_daily_budget_blocks_after_cap(client):
     assert second.status_code == 429
 
 
-def test_command_rates_cf_connecting_ip(client):
+def test_command_ignores_spoofed_connecting_ip_header(client):
     chat = _json_response({"choices": [{"message": {"role": "assistant", "content": "ok"}}]})
     tools = _json_response({"result": {"tools": []}})
 
@@ -344,18 +344,12 @@ def test_command_rates_cf_connecting_ip(client):
         )
         second = client.post(
             "/api/command",
-            headers={**_command_headers(), "CF-Connecting-IP": "198.51.100.9"},
-            json={"prompt": "two"},
-        )
-        other = client.post(
-            "/api/command",
             headers={**_command_headers(), "CF-Connecting-IP": "198.51.100.10"},
-            json={"prompt": "three"},
+            json={"prompt": "two"},
         )
 
     assert first.status_code == 200
     assert second.status_code == 429
-    assert other.status_code == 200
 
 
 def test_openrouter_error_does_not_log_body(client, caplog):
