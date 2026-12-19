@@ -4,6 +4,10 @@ include:
     file:
       - /gitlab/publish.yml
 
+stages:
+  - build
+  - deploy
+
 variables:
   IMAGE_NAME: high-command-api
   K8S_NAMESPACE: high-command
@@ -31,8 +35,6 @@ deploy:
   stage: deploy
   # alpine/k8s: shell + base64 + kubectl. Bitnami/Broadcom locked public pulls.
   image: harbor.dataknife.net/dockerhub/alpine/k8s:1.36.6
-  needs:
-    - publish
   variables:
     KUBECONFIG: /tmp/kubeconfig
   before_script:
