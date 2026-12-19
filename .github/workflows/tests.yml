@@ -57,12 +57,13 @@ jobs:
         safety check --json || true
   push-to-gitlab:
     name: Push to GitLab
-    uses: DataKnifeAI/github-workflows/.github/workflows/reusable-gitlab-mirror-push.yml@main
+    uses: DataKnifeAI/sunobe/.github/workflows/mirror.yml@main
     needs:
     - test
     if: >-
       always() && needs.test.result == 'success' &&
       github.event_name == 'push' && github.ref == 'refs/heads/main'
-    secrets: inherit
+    secrets:
+      GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
     with:
       gitlab_mirror_path: dk-raas/dkai/high-command/high-command-api
