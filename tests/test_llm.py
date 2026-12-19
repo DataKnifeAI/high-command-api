@@ -353,7 +353,7 @@ def test_command_ignores_spoofed_connecting_ip_header(client):
 
 
 def test_openrouter_error_does_not_log_body(client, caplog):
-    err = _json_response({"error": {"message": "sk-or-secret-leak"}}, status=401)
+    err = _json_response({"error": {"message": "upstream-secret-body"}}, status=401)
     tools = _json_response({"result": {"tools": []}})
     mock_client = AsyncMock()
     mock_client.post = AsyncMock(side_effect=[tools, err])
@@ -363,6 +363,7 @@ def test_openrouter_error_does_not_log_body(client, caplog):
     with (
         patch("src.llm.Config.OPENROUTER_API_KEY", "sk-test"),
         patch("src.llm.Config.HIGH_COMMAND_MODEL", "deepseek/deepseek-v4.1-flash-1214"),
+        patch("src.llm.Config.HIGH_COMMAND_FALLBACK_MODEL", "qwen/qwen4-35b-a3b"),
         patch("src.llm.Config.OPENAI_BASE_URL", "https://openrouter.ai/api/v1"),
         patch("src.llm.Config.MCP_BASE_URL", "http://mcp.test"),
         patch("src.llm.httpx.AsyncClient", return_value=mock_client),
@@ -371,8 +372,124 @@ def test_openrouter_error_does_not_log_body(client, caplog):
         response = client.post("/api/command", headers=_command_headers(), json={"prompt": "hi"})
 
     assert response.status_code == 502
-    assert "sk-or-secret-leak" not in caplog.text
+    assert "upstream-secret-body" not in caplog.text
     assert "sk-test" not in caplog.text
+    chat_models = [
+        call.kwargs["json"]["model"]
+        for call in mock_client.post.call_args_list
+        if isinstance(call.kwargs.get("json"), dict) and "model" in call.kwargs["json"]
+    ]
+    assert chat_models == ["deepseek/deepseek-v4.1-flash-1214"]
+
+
+def test_command_retries_fallback_model_after_primary_502(client):
+    err = _json_response({"error": {"message": "unavailable"}}, status=502)
+    chat = _json_response(
+        {"choices": [{"message": {"role": "assistant", "content": "For Super Earth."}}]}
+    )
+    tools = _json_response({"result": {"tools": []}})
+    mock_client = AsyncMock()
+    mock_client.post = AsyncMock(side_effect=[tools, err, chat])
+    mock_client.__aenter__.return_value = mock_client
+    mock_client.__aexit__.return_value = False
+
+    with (
+        patch("src.llm.Config.OPENROUTER_API_KEY", "sk-test"),
+        patch("src.llm.Config.HIGH_COMMAND_MODEL", "deepseek/deepseek-v4.1-flash-1214"),
+        patch("src.llm.Config.HIGH_COMMAND_FALLBACK_MODEL", "qwen/qwen4-35b-a3b"),
+        patch("src.llm.Config.OPENAI_BASE_URL", "https://openrouter.ai/api/v1"),
+        patch("src.llm.Config.MCP_BASE_URL", "http://mcp.test"),
+        patch("src.llm.httpx.AsyncClient", return_value=mock_client),
+    ):
+        response = client.post(
+            "/api/command", headers=_command_headers(), json={"prompt": "just salute"}
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["response"] == "For Super Earth."
+    assert body["model"] == "qwen/qwen4-35b-a3b"
+    chat_models = [
+        call.kwargs["json"]["model"]
+        for call in mock_client.post.call_args_list
+        if isinstance(call.kwargs.get("json"), dict) and "model" in call.kwargs["json"]
+    ]
+    assert chat_models == [
+        "deepseek/deepseek-v4.1-flash-1214",
+        "qwen/qwen4-35b-a3b",
+    ]
+
+
+def test_command_retries_fallback_after_later_round_502(client):
+    tools = _json_response({"result": {"tools": []}})
+    first = _json_response(
+        {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "call_1",
+                                "type": "function",
+                                "function": {
+                                    "name": "get_war_summary",
+                                    "arguments": "{}",
+                                },
+                            }
+                        ],
+                    }
+                }
+            ]
+        }
+    )
+    mcp_call = _json_response(
+        {"result": {"content": [{"type": "text", "text": "DSS over Gaellivare"}]}}
+    )
+    err = _json_response({"error": {"message": "unavailable"}}, status=502)
+    second = _json_response(
+        {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "The DSS is over Gaellivare.",
+                    }
+                }
+            ]
+        }
+    )
+    mock_client = AsyncMock()
+    mock_client.post = AsyncMock(side_effect=[tools, first, mcp_call, err, second])
+    mock_client.__aenter__.return_value = mock_client
+    mock_client.__aexit__.return_value = False
+
+    with (
+        patch("src.llm.Config.OPENROUTER_API_KEY", "sk-test"),
+        patch("src.llm.Config.HIGH_COMMAND_MODEL", "deepseek/deepseek-v4.1-flash-1214"),
+        patch("src.llm.Config.HIGH_COMMAND_FALLBACK_MODEL", "qwen/qwen4-35b-a3b"),
+        patch("src.llm.Config.OPENAI_BASE_URL", "https://openrouter.ai/api/v1"),
+        patch("src.llm.Config.MCP_BASE_URL", "http://mcp.test"),
+        patch("src.llm.httpx.AsyncClient", return_value=mock_client),
+    ):
+        response = client.post(
+            "/api/command", headers=_command_headers(), json={"prompt": "where is the DSS"}
+        )
+
+    assert response.status_code == 200
+    assert response.json()["response"] == "The DSS is over Gaellivare."
+    assert response.json()["model"] == "qwen/qwen4-35b-a3b"
+    chat_models = [
+        call.kwargs["json"]["model"]
+        for call in mock_client.post.call_args_list
+        if isinstance(call.kwargs.get("json"), dict) and "model" in call.kwargs["json"]
+    ]
+    assert chat_models == [
+        "deepseek/deepseek-v4.1-flash-1214",
+        "deepseek/deepseek-v4.1-flash-1214",
+        "qwen/qwen4-35b-a3b",
+    ]
 
 
 def test_public_config_does_not_advertise_claude(client):
