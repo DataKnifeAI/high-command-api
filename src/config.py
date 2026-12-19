@@ -33,6 +33,9 @@ class Config:
     OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
     OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://openrouter.ai/api/v1")
     HIGH_COMMAND_MODEL = os.getenv("HIGH_COMMAND_MODEL", "deepseek/deepseek-v4.1-flash-1214")
+    HIGH_COMMAND_FALLBACK_MODEL = os.getenv(
+        "HIGH_COMMAND_FALLBACK_MODEL", "qwen/qwen4-35b-a3b"
+    )
     MCP_BASE_URL = os.getenv("MCP_BASE_URL", "http://localhost:8000")
     COMMAND_RATE_LIMIT = int(os.getenv("COMMAND_RATE_LIMIT", "8"))
     COMMAND_GLOBAL_RATE_LIMIT = int(os.getenv("COMMAND_GLOBAL_RATE_LIMIT", "40"))

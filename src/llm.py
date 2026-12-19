@@ -171,23 +171,47 @@ async def execute_command(body: CommandRequest, request: Request) -> CommandResp
     messages.append({"role": "user", "content": body.prompt})
 
     try:
-        text = await _run_tool_loop(api_key, messages)
+        text, model = await _run_tool_loop(api_key, messages)
     except httpx.HTTPError as exc:
         logger.error("LLM upstream error: %s", exc)
         raise HTTPException(status_code=502, detail="Upstream LLM error") from exc
 
-    return CommandResponse(response=text, model=Config.HIGH_COMMAND_MODEL)
+    return CommandResponse(response=text, model=model)
 
 
-async def _run_tool_loop(api_key: str, messages: list[dict[str, Any]]) -> str:
+RETRYABLE_UPSTREAM = frozenset({404, 408, 429, 500, 502, 503, 504})
+
+
+def _primary_model() -> str:
+    return (Config.HIGH_COMMAND_MODEL or "").strip()
+
+
+def _fallback_model() -> str:
+    primary = _primary_model()
+    fallback = (getattr(Config, "HIGH_COMMAND_FALLBACK_MODEL", "") or "").strip()
+    if fallback and fallback != primary:
+        return fallback
+    return ""
+
+
+async def _run_tool_loop(api_key: str, messages: list[dict[str, Any]]) -> tuple[str, str]:
     tools = await _list_mcp_tools()
     openai_tools = [_mcp_tool_to_openai(t) for t in tools]
     last_text = ""
     pending_tools = False
+    used = _primary_model()
+    fallback = _fallback_model()
 
     async with httpx.AsyncClient(timeout=60.0) as client:
         for _ in range(MAX_TOOL_ROUNDS):
-            data = await _chat_completions(client, api_key, messages, openai_tools)
+            data, used = await _chat_completions(
+                client,
+                api_key,
+                messages,
+                openai_tools,
+                used,
+                allow_fallback=bool(fallback) and used != fallback,
+            )
             choice = (data.get("choices") or [{}])[0]
             message = choice.get("message") or {}
             content = message.get("content")
@@ -230,13 +254,20 @@ async def _run_tool_loop(api_key: str, messages: list[dict[str, Any]]) -> str:
             logger.warning("LLM tool loop hit %s rounds", MAX_TOOL_ROUNDS)
 
         if pending_tools:
-            data = await _chat_completions(client, api_key, messages, tools=None)
+            data, used = await _chat_completions(
+                client,
+                api_key,
+                messages,
+                None,
+                used,
+                allow_fallback=bool(fallback) and used != fallback,
+            )
             choice = (data.get("choices") or [{}])[0]
             content = (choice.get("message") or {}).get("content")
             if isinstance(content, str) and content:
                 last_text = content
 
-    return last_text or "No response from High Command."
+    return last_text or "No response from High Command.", used
 
 
 async def _chat_completions(
@@ -244,29 +275,40 @@ async def _chat_completions(
     api_key: str,
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]] | None,
-) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "model": Config.HIGH_COMMAND_MODEL,
-        "messages": messages,
-        "max_tokens": MAX_COMPLETION_TOKENS,
-    }
-    if tools:
-        payload["tools"] = tools
-    base = Config.OPENAI_BASE_URL.rstrip("/")
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-        "HTTP-Referer": "https://hc.dataknife.net",
-        "X-Title": "High Command",
-    }
-    response = await client.post(f"{base}/chat/completions", json=payload, headers=headers)
+    model: str,
+    allow_fallback: bool,
+) -> tuple[dict[str, Any], str]:
+    async def post(chosen: str) -> httpx.Response:
+        payload: dict[str, Any] = {
+            "model": chosen,
+            "messages": messages,
+            "max_tokens": MAX_COMPLETION_TOKENS,
+        }
+        if tools:
+            payload["tools"] = tools
+        base = Config.OPENAI_BASE_URL.rstrip("/")
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://hc.dataknife.net",
+            "X-Title": "High Command",
+        }
+        return await client.post(f"{base}/chat/completions", json=payload, headers=headers)
+
+    response = await post(model)
     if response.status_code >= 400:
-        logger.error("OpenRouter error %s", response.status_code)
-        raise HTTPException(
-            status_code=502,
-            detail=f"Upstream error: {response.status_code}",
-        )
-    return response.json()
+        fallback = _fallback_model()
+        if allow_fallback and fallback and response.status_code in RETRYABLE_UPSTREAM:
+            logger.warning("OpenRouter error %s; retrying fallback model", response.status_code)
+            model = fallback
+            response = await post(model)
+        if response.status_code >= 400:
+            logger.error("OpenRouter error %s", response.status_code)
+            raise HTTPException(
+                status_code=502,
+                detail=f"Upstream error: {response.status_code}",
+            )
+    return response.json(), model
 
 
 async def _list_mcp_tools() -> list[dict[str, Any]]:
