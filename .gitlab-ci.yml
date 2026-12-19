@@ -79,7 +79,8 @@ release:
 
 deploy:
   stage: deploy
-  image: harbor.dataknife.net/dockerhub/library/bitnami/kubectl:latest
+  # alpine/k8s: shell + base64 + kubectl. Bitnami/Broadcom locked public pulls.
+  image: harbor.dataknife.net/dockerhub/alpine/k8s:1.36.6
   dependencies:
     - publish
   variables:
