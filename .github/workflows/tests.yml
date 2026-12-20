@@ -5,6 +5,8 @@ on:
     branches:
     - main
     - develop
+    tags:
+    - 'v*.*.*'
   pull_request:
 jobs:
   test:
@@ -62,7 +64,8 @@ jobs:
     - test
     if: >-
       always() && needs.test.result == 'success' &&
-      github.event_name == 'push' && github.ref == 'refs/heads/main'
+      github.event_name == 'push' && (github.ref == 'refs/heads/main' ||
+      github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
     secrets:
       GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
     with:
